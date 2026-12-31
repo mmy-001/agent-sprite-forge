@@ -41,6 +41,7 @@ import os
 import re
 import shutil
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterator, Mapping, NamedTuple, Sequence
 
@@ -348,17 +349,17 @@ def _check_timing(ctx: _Context) -> None:
     if covered != count:
         ctx.fail("timing", f"atlas pages hold {covered} frames, frameCount is {count}")
     if "tickExpansion" in m:
-        _check_tick_expansion(ctx, m["tickExpansion"])
+        _check_tick_expansion(ctx, m["tickExpansion"], fps)
 
 
-def _check_tick_expansion(ctx: _Context, expansion: Any) -> None:
+def _check_tick_expansion(ctx: _Context, expansion: Any, fps: Fraction | None) -> None:
     """A tickExpansion (engine_export, D21) repeats each authored frame ``ticks`` times at ``rate``: the
     repeats must be exactly sourceIndices and the authored edges must stay within 1 ms of the timeline."""
     m = ctx.manifest
     try:
         ticks, authored = expansion["ticks"], expansion["authoredSourceIndices"]
         authored_ms = expansion["authoredDurationsMs"]
-        engine_export.parse_rate(expansion["rate"], "tickExpansion rate", engine_export.MAX_FPS)
+        rate = engine_export.parse_rate(expansion["rate"], "tickExpansion rate", engine_export.MAX_FPS)
         if not (isinstance(ticks, list) and isinstance(authored, list) and isinstance(authored_ms, list)
                 and len(ticks) == len(authored) == len(authored_ms) and ticks
                 and all(_whole(t) and t >= 1 for t in ticks) and all(_whole(d) and d >= 1 for d in authored_ms)):
@@ -371,6 +372,13 @@ def _check_tick_expansion(ctx: _Context, expansion: Any) -> None:
     if expanded != m.get("sourceIndices"):
         ctx.fail("timing", "tickExpansion repeats do not give sourceIndices")
         return
+    if fps is not None:
+        # Compare fractions exactly unless a rate was given as a JSON float.
+        declared = m.get("fpsRational") or m.get("fps")
+        has_float = isinstance(declared, float) or isinstance(expansion["rate"], float)
+        matches = float(rate) == float(fps) if has_float else rate == fps
+        if not matches:
+            ctx.fail("timing", f"tickExpansion rate {expansion['rate']} does not match manifest fps {declared}")
     durations = _durations(m)
     if durations is None or len(durations) != len(expanded):
         return  # the durationsMs check above reports it

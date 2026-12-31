@@ -247,6 +247,29 @@ def test_static_sprite_png_and_parent_folder(png_base, tmp_path):
         {"static-sprite"}
 
 
+def test_tick_expansion_rate_matches_manifest_fps():
+    """At three frames, 30 and 30000/1001 fps round to the same 100 ms clip."""
+    authored = E.duration_timeline([0, 1], [67, 33])
+    timeline, expansion = E.expand_ticks(authored, [E.parse_rate("30000/1001")])
+    manifest = {"schemaVersion": "3.0", "frameCount": 3, "fps": float(timeline.rate),
+                "durationSeconds": float(timeline.seconds), "sourceIndices": list(timeline.indices),
+                "durationsMs": list(timeline.durations), "tickExpansion": expansion,
+                "fallback": {"pages": [{"firstFrame": 0, "frameCount": 3, "columns": 3}]}}
+
+    def findings():
+        ctx = V._Context(Path("animation.json"), manifest)
+        V._check_timing(ctx)
+        return ctx.findings
+
+    assert findings() == []  # The numeric fps is the float representation of the exact rate.
+    manifest["fpsRational"] = "60000/2002"
+    assert findings() == []  # Equivalent fractions need not be reduced.
+    expansion["rate"] = "30/1"
+    errors = findings()
+    assert [f.rule for f in errors] == ["timing"]
+    assert "tickExpansion rate" in errors[0].message
+
+
 def test_v2_manifest_is_read(png_base, tmp_path):
     """animation.json 2.0 stays readable: its QA is reported as not hash-bound, never as a failure."""
     folder = copy(png_base, tmp_path)
